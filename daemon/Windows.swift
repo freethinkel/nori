@@ -43,11 +43,15 @@ func CGSCopyWindowsWithOptionsAndTags(_ cid: Int32, _ owner: UInt32, _ spaces: C
 
 // The Spaces of every window, one WindowServer round trip per Space. CGSCopySpacesForWindows took one per window:
 // 15 ms for 125 windows, more while WindowServer animates, on every listing. Options 7 give what its mask 7 gave.
-func windowSpaces() -> [UInt32: [UInt64]] {
-    let displays = CGSCopyManagedDisplaySpaces(cid).takeRetainedValue() as? [[String: Any]] ?? []
+// shown: only the Spaces the displays show, all an on-screen listing needs (a sticky window lists just those then). The
+// active one too: in the middle of a switch it may be ahead of the displays' list.
+func windowSpaces(shown: Bool) -> [UInt32: [UInt64]] {
+    let displays = managedDisplaySpaces()
+    let listed = shown ? displays.compactMap { $0["Current Space"] as? [String: Any] } : displays.flatMap { $0["Spaces"] as? [[String: Any]] ?? [] }
+    var spaces = listed.compactMap { ($0["id64"] as? NSNumber)?.uint64Value }
+    if shown, case let active = CGSGetActiveSpace(cid), !spaces.contains(active) { spaces.append(active) }
     var result: [UInt32: [UInt64]] = [:]
-    for space in displays.flatMap({ $0["Spaces"] as? [[String: Any]] ?? [] }) {
-        guard let sid = (space["id64"] as? NSNumber)?.uint64Value else { continue }
+    for sid in spaces {
         var set: UInt64 = 0, clear: UInt64 = 0
         let ids = CGSCopyWindowsWithOptionsAndTags(cid, 0, [sid] as CFArray, 7, &set, &clear)?.takeRetainedValue() as? [UInt32] ?? []
         for id in ids { result[id, default: []].append(sid) }
@@ -59,7 +63,7 @@ func windowSpaces() -> [UInt32: [UInt64]] {
 // Skips invisible and tiny helper windows, and windows with an ignore rule.
 func listWindows(_ options: CGWindowListOption) -> [Listed] {
     let list = CGWindowListCopyWindowInfo(options.union(.excludeDesktopElements), kCGNullWindowID) as? [[String: Any]] ?? []
-    let spacesOf = windowSpaces()
+    let spacesOf = windowSpaces(shown: options.contains(.optionOnScreenOnly))
     let current = rules
     return list.compactMap { info in
         guard info[kCGWindowLayer as String] as? Int == 0,
@@ -165,9 +169,16 @@ func setFrame(_ win: Win, _ frame: CGRect) -> CGSize? {
 }
 
 // Raises this window, then activates its app: activating alone brings up the app's last used window instead.
+// Off the main thread, in order: both wait on the app and WindowServer, ~10 ms a switch and more for a busy app.
+let focusQueue = DispatchQueue(label: "nori.focus", qos: .userInteractive)
+var lastOwnFocus: CFTimeInterval = 0  // poll() leaves focus alone for a moment after one of ours
+
 func focus(_ win: Win) {
-    if let element = axElement(win) { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
-    NSRunningApplication(processIdentifier: win.pid)?.activate()
+    lastOwnFocus = CACurrentMediaTime()
+    focusQueue.async {
+        if let element = axElement(win) { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
+        NSRunningApplication(processIdentifier: win.pid)?.activate()
+    }
 }
 
 // Brings the app of a window on another Space to the front with all its windows, and Dock switches to the Space of

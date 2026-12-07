@@ -310,21 +310,34 @@ func addButtonRect(_ i: Int) -> CGRect {
 
 // On Space `sid`. The frame is in the Space's coordinates: scaled down with it, a button comes out at its size.
 // below: how far under its frame it is drawn, in those coordinates.
+// Buttons taken down stay for the next overview, ordered in and transparent: making a window cost 20-40 ms, more while
+// WindowServer animates. Not ordered out: one ordered in again is put back on the current Space by AppKit a moment
+// later, undoing the move to its Desktop, while one that stayed in moves for good.
+var spareButtons: [String: [NSWindow]] = [:]
+
 func spaceButton(_ symbol: String, frame: NSRect, on sid: UInt64, below: CGFloat = 0) -> NSWindow {
-    let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.isOpaque = false
-    window.backgroundColor = .clear
-    window.level = .statusBar  // over the strip's windows, and not layer 0: no one lists it as an app window
-    window.ignoresMouseEvents = true
-    window.alphaValue = 0
-    let view = NSImageView(frame: NSRect(origin: .zero, size: frame.size))
-    view.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-    view.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: frame.height * 0.42, weight: .semibold)
-    view.contentTintColor = .white
-    view.wantsLayer = true
-    view.layer?.backgroundColor = NSColor(white: 0, alpha: 0.55).cgColor
-    view.layer?.cornerRadius = frame.height / 2
-    window.contentView = view
+    let window = spareButtons[symbol]?.popLast() ?? {
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.level = .statusBar  // over the strip's windows, and not layer 0: no one lists it as an app window
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.identifier = NSUserInterfaceItemIdentifier(symbol)
+        window.alphaValue = 0
+        let view = NSImageView(frame: NSRect(origin: .zero, size: frame.size))
+        view.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        view.contentTintColor = .white
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor(white: 0, alpha: 0.55).cgColor
+        window.contentView = view
+        return window
+    }()
+    window.setFrame(frame, display: false)
+    if let view = window.contentView as? NSImageView {
+        view.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: frame.height * 0.42, weight: .semibold)
+        view.layer?.cornerRadius = frame.height / 2
+    }
     window.orderFrontRegardless()
     fadeIn(window, on: sid, below: below)
     return window
@@ -333,10 +346,12 @@ func spaceButton(_ symbol: String, frame: NSRect, on sid: UInt64, below: CGFloat
 // AppKit orders a window in a moment later and on the current Space, undoing a move and a transform made before that.
 // It has no Space until then (docs/WINDOWSERVER.md).
 func fadeIn(_ window: NSWindow, on sid: UInt64, below: CGFloat) {
-    guard window.isVisible else { return }  // the overview closed meanwhile
     let wids = [window.windowNumber] as CFArray
     guard (CGSCopySpacesForWindows(cid, 7, wids)?.takeRetainedValue() as? [UInt64])?.isEmpty == false else {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { fadeIn(window, on: sid, below: below) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
+            // Unless the overview closed meanwhile and put it away.
+            if closeButtons.values.contains(window) || addButton?.window == window { fadeIn(window, on: sid, below: below) }
+        }
         return
     }
     _ = CGSSpaceAddWindowsAndRemoveFromSpaces(cid, sid, wids, 7)
@@ -349,13 +364,13 @@ func showSpaceButtons() {
     watchHover()
     let desktops = overviewSpaces.filter { !isFullscreen($0) }
     let removable = desktops.count > 1 ? desktops : []  // a display's last Desktop stays
-    for sid in Array(closeButtons.keys) where !removable.contains(sid) { closeButtons.removeValue(forKey: sid)?.orderOut(nil) }
+    for sid in Array(closeButtons.keys) where !removable.contains(sid) { closeButtons.removeValue(forKey: sid).map(putAway) }
     let inset = spaceButtonInset / overviewScale, close = closeButtonSize / overviewScale, add = addButtonSize / overviewScale
     for sid in removable where closeButtons[sid] == nil {
         closeButtons[sid] = spaceButton("xmark", frame: NSRect(x: screen.frame.maxX - inset - close, y: screen.frame.maxY - inset - close, width: close, height: close), on: sid)
     }
     guard let last = desktops.last, addButton?.space != last else { return }
-    addButton?.window.orderOut(nil)
+    addButton.map { putAway($0.window) }
     let window = spaceButton("plus", frame: NSRect(x: screen.frame.midX - add / 2, y: screen.frame.minY + inset, width: add, height: add), on: last, below: inset + add + addButtonOffset / overviewScale)
     addButton = (window, last)
 }
@@ -371,11 +386,16 @@ func showSpaceButtonsSoon() {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
 }
 
+func putAway(_ window: NSWindow) {
+    NSAnimationContext.runAnimationGroup { $0.duration = 0; window.animator().alphaValue = 0 }  // a fade-in may still run
+    window.identifier.map { spareButtons[$0.rawValue, default: []].append(window) }
+}
+
 func hideSpaceButtons() {
     stopWatchingHover()
-    for window in closeButtons.values { window.orderOut(nil) }
+    closeButtons.values.forEach(putAway)
     closeButtons = [:]
-    addButton?.window.orderOut(nil)
+    addButton.map { putAway($0.window) }
     addButton = nil
 }
 
@@ -423,11 +443,14 @@ func watchHover() {
         )
         if let hoverTap { CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, hoverTap, 0), .commonModes) }
     }
-    if let hoverTap { CGEvent.tapEnable(tap: hoverTap, enable: true) }
+    if let hoverTap { tapQueue.async { CGEvent.tapEnable(tap: hoverTap, enable: true) } }
 }
 
+// Switching a tap on or off waits on WindowServer, 50 ms and more while the overview animates. In order, off the main thread.
+let tapQueue = DispatchQueue(label: "nori.tap")
+
 func stopWatchingHover() {
-    if let hoverTap { CGEvent.tapEnable(tap: hoverTap, enable: false) }
+    if let hoverTap { tapQueue.async { CGEvent.tapEnable(tap: hoverTap, enable: false) } }
     showHand(false)
 }
 

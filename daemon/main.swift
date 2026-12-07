@@ -151,13 +151,16 @@ func poll() {
     pollDisplays()
     let before = columns
     let sync = syncColumns()
-    defer { lastFront = sync.front }
+    // CGWindowList puts the app nori just activated in front 30-80 ms later: until then the window in front is the one
+    // focus came from, and focusing it back went back and forth. A click meanwhile is seen by the first poll after.
+    let settling = CACurrentMediaTime() - lastOwnFocus < 0.3
+    defer { if !settling { lastFront = sync.front } }
     // Focus that came without a focusColumn: the focused window of the Space just switched to, an app brought back.
     if sync.front != lastFront, let index = sync.wins.firstIndex(where: { $0.id == sync.front }), index == focusedIndex() { warpMouse(to: sync.wins, index) }
     if let index = sync.inserted {
         focusColumn(at: index)
     } else if sync.front != lastFront, let front = sync.front,
-              let index = columns.firstIndex(of: front), index != focusedIndex() {
+              let index = columns.firstIndex(of: front), index != focusedIndex(), !settling {
         focusColumn(at: index)
     } else if columns != before {
         layout(immediate: false)
