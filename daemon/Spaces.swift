@@ -166,7 +166,9 @@ func neighbourDesktop(_ delta: Int) -> Int? {
 // Past either end: nil, or round to the other end with wrap-around.
 func neighbourSpace(_ delta: Int) -> UInt64? {
     let stack = stack(on: focusedDisplay())
-    let j = wrapAround ? (stack.current + delta + stack.ids.count) % stack.ids.count : stack.current + delta
+    // From the Space a switch is on its way to, so quick presses go on past it before Dock gets there.
+    let from = stack.ids.firstIndex(of: focusedSpace()) ?? stack.current
+    let j = wrapAround ? (from + delta + stack.ids.count) % stack.ids.count : from + delta
     return stack.ids.indices.contains(j) ? stack.ids[j] : nil
 }
 

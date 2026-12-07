@@ -53,7 +53,8 @@ func switchFailed() {
 // (Desktop 1 to a fullscreen Space four steps away: one switch, 0.77 s). With those shortcuts off, the app is
 // brought to the front (bringAppFront), which reaches the Space only if the app's front window is the one there.
 func pressSpace(_ sid: UInt64) {
-    guard sid != CGSGetActiveSpace(cid) else { return }
+    // The Space a switch is on its way to counts as there: back to the active one mid-switch is a switch of its own.
+    guard sid != focusedSpace() else { return }
     if let number = spaces().first(where: { $0.id == sid })?.number { return pressDesktop(number) }
     refreshDisplays()
     let shown = display(of: sid), stack = stack(on: shown)
@@ -186,7 +187,10 @@ func endOverviewSwipe(open: Bool) {
 // Returns the index the swipe starts from.
 func beginSpaceSwipe() -> CGFloat {
     if !overviewOpen {
-        useStack(on: pointerDisplay())
+        let under = pointerDisplay()
+        // A swipe while the last one still slides goes on from that one's target: Dock may not be there yet, and the
+        // stack's current Space would pull the slide back.
+        if !(spaceLayoutBusy && under.id == overviewDisplay.id && stack(on: under).ids == overviewSpaces) { useStack(on: under) }
         sendLayout(open: false, spring: false)  // starts the layout if it isn't running
     }
     return CGFloat(overviewTarget)
