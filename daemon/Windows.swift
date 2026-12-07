@@ -112,22 +112,31 @@ func isStandard(_ win: Win) -> Bool {
     guard let element = axWindows.first(where: { axID($0) == win.id }) else { return false }  // asked again while it lasts
     var subrole: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success else { return true }
-    let standard = [kAXStandardWindowSubrole, "AXFullScreenWindow"].contains(subrole as? String) && canGrow(element)
-    standardWindows[win.id] = standard
-    return standard
+    guard [kAXStandardWindowSubrole, "AXFullScreenWindow"].contains(subrole as? String) else {
+        standardWindows[win.id] = false
+        return false
+    }
+    guard let grows = canGrow(element) else { return false }  // asked again: it may get a title yet
+    standardWindows[win.id] = grows
+    return grows
 }
 
 // Settings, About and other fixed-size windows call themselves standard too, but their zoom button is off and they
 // have no working fullscreen one (as AeroSpace tells dialogs). A window without a zoom button at all (custom chrome,
-// frameless Electron) stays in.
-private func canGrow(_ window: AXUIElement) -> Bool {
+// frameless Electron) stays in if it has a close button or a title; a popup with none of those (Safari's address bar
+// suggestions, issue #1) stays out, for now: nil, as a window just made may not have its title yet.
+private func canGrow(_ window: AXUIElement) -> Bool? {
     func button(_ name: String) -> Bool? {
         var value: CFTypeRef?, enabled: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, name as CFString, &value) == .success, let value,
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return AXUIElementCopyAttributeValue(value as! AXUIElement, kAXEnabledAttribute as CFString, &enabled) == .success && enabled as? Bool == true
     }
-    guard let zoom = button(kAXZoomButtonAttribute) else { return true }
+    guard let zoom = button(kAXZoomButtonAttribute) else {
+        var title: CFTypeRef?
+        let titled = AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .success && (title as? String)?.isEmpty == false
+        return button(kAXCloseButtonAttribute) != nil || titled ? true : nil
+    }
     return zoom || button(kAXFullScreenButtonAttribute) == true
 }
 
