@@ -124,6 +124,7 @@ func syncColumns() -> (wins: [Win], inserted: Int?, front: UInt32?) {
     swapStrip(to: space)
     guard !spaceLayoutBusy, !gestureActive else { return (withPendingWidths(columns.compactMap { lastSeen[$0] }), nil, nil) }
     let live = placeByRules(windows(on: space), on: space).filter { !movedAway.contains($0.id) }
+    guard !framesScaled(live) else { return (withPendingWidths(columns.compactMap { lastSeen[$0] }), nil, nil) }
     let byId = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     lastSeen.merge(byId) { _, new in new }
     for win in live where originalFrames[win.id] == nil {
@@ -146,6 +147,18 @@ func syncColumns() -> (wins: [Win], inserted: Int?, front: UInt32?) {
     }
     // CGWindowList is ordered front to back, so the first window is the focused one.
     return (withPendingWidths(columns.compactMap { byId[$0] }), inserted, live.first?.id)
+}
+
+// Mission Control open: CGWindowList gives its scaled-down frames, and the layout resized windows to them. Neither its
+// opening nor closing is told (Dock's AXExpose notifications never came), so: when several strip windows change size
+// in one look, Accessibility is asked for one of them. Still the size the strip saw last, the frames are scaled, and the
+// strip keeps what it saw last. ponytail: a nori started with Mission Control open has nothing to compare with yet.
+func framesScaled(_ live: [Win]) -> Bool {
+    let changed = live.filter { win in
+        lastSeen[win.id].map { abs($0.frame.width - win.frame.width) >= 1 || abs($0.frame.height - win.frame.height) >= 1 } ?? false
+    }
+    guard changed.count >= 2, let win = changed.first, let last = lastSeen[win.id], let real = axSize(win) else { return false }
+    return abs(real.width - last.frame.width) < 1 && abs(real.height - last.frame.height) < 1
 }
 
 // Strip windows keep the strip's height. Per window: the height it was last asked for, and the height it took then

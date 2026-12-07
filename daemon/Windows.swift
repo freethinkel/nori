@@ -239,6 +239,13 @@ func showFloating() {
     send(floating.reversed().map { "O \($0.win.id) 1 0" })  // back to front, each above all: the frontmost ends on top
 }
 
+func axSize(_ win: Win) -> CGSize? {
+    var value: CFTypeRef?, size = CGSize.zero
+    guard let element = axElement(win), AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &value) == .success,
+          let value, AXValueGetValue(value as! AXValue, .cgSize, &size) else { return nil }
+    return size
+}
+
 // Title without Screen Recording permission, which CGWindowList needs for kCGWindowName. Current Space only.
 func axTitle(_ win: Win) -> String? {
     var value: CFTypeRef?
