@@ -377,13 +377,15 @@ func queryWindows(_ opts: [String: String]) -> [[String: Any]] {
     let strips = Dictionary(all.map { ($0.id, strip(of: $0.id, listed)) }, uniquingKeysWith: { a, _ in a })
     let current = rules
     let focused = focusedWindows(listed)[active]
-    var titles: [pid_t: [UInt32: String]] = [:]  // each app's windows asked once, not once per window
-    func appTitles(_ pid: pid_t) -> [UInt32: String] {
-        if let known = titles[pid] { return known }
-        let read = axTitles(pid)
-        titles[pid] = read
-        return read
+    // Titles CGWindowList doesn't give (no Screen Recording), from Accessibility: each app once, all apps at the same
+    // time, so a slow one costs its own wait and not everyone's after it.
+    let untitled = Array(Set(listed.filter { $0.spaces.contains(active) && listedTitle($0) == nil }.map(\.win.pid)))
+    var read = [[UInt32: String]](repeating: [:], count: untitled.count)
+    read.withUnsafeMutableBufferPointer { out in
+        DispatchQueue.concurrentPerform(iterations: untitled.count) { out[$0] = axTitles(untitled[$0]) }
     }
+    let titles = Dictionary(uniqueKeysWithValues: zip(untitled, read))
+    func appTitles(_ pid: pid_t) -> [UInt32: String] { titles[pid] ?? [:] }
     return listed.compactMap { w in
         let id = w.win.id
         let space = w.spaces.contains(active) ? active : w.spaces[0]  // a window on all Spaces lists each of them
