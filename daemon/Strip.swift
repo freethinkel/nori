@@ -82,9 +82,9 @@ func timeAnimations(to display: CGDirectDisplayID) {
     send(["L \(display)"])
 }
 
-// With separate Spaces off the payload hears nothing, and Dock keeps its own slide: its hooks only know one display
-// at a time.
-func tellPayload() { if separateSpaces { send(["P \(getpid())", "L \(timedTo)"] + displayLines()) } }
+// animation-speed ("J") goes along every time, so a restarted Dock has it too. The rest only with separate Spaces on:
+// off, Dock keeps its own slide, as its hooks only know one display at a time.
+func tellPayload() { send(["J \(animationSpeed)"] + (separateSpaces ? ["P \(getpid())", "L \(timedTo)"] + displayLines() : [])) }
 
 // Windows that came or went on the displays without focus. Nothing takes focus there: a new window is just shown.
 func pollDisplays() {
