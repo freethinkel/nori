@@ -104,12 +104,12 @@ func pollDisplays() {
 }
 
 // Windows of every Space as of the last real look at them, for while a Space layout runs.
-// ponytail: entries of closed windows stay, like sizedTo's.
+// Entries of closed windows go in pruneClosedWindows (Windows.swift).
 var lastSeen: [UInt32: Win] = [:]
 
 // Frame of each strip window when nori first saw it, for restoreWindows. Kept in strips.json (Persist.swift), so a
 // nori started after a crash still knows where the windows were before nori.
-// ponytail: entries of closed windows stay, like sizedTo's.
+// Entries of closed windows go in pruneClosedWindows (Windows.swift).
 var originalFrames: [UInt32: CGRect] = [:]
 
 // Drops closed windows and inserts new ones right of the focused column.
@@ -166,7 +166,7 @@ func framesScaled(_ live: [Win]) -> Bool {
 // back; one that refuses or clamps (fixed size, min/max limits, a terminal's cell steps) stays at what it took and
 // isn't asked over and over. The first ask also sets the width a `width` rule asks for, counted like the presets
 // so 50 + 50 fill the usable width exactly.
-// ponytail: entries of closed windows stay; window ids are not reused within a session.
+// Entries of closed windows go in pruneClosedWindows (Windows.swift).
 var sizedTo: [UInt32: (height: CGFloat, took: CGFloat?)] = [:]
 
 func needsHeight(_ win: Win, _ height: CGFloat) -> Bool {
@@ -218,7 +218,7 @@ func stripArea() -> CGRect {
 // Each strip window's width and the usable width it had it on. A strip of another usable width (another display, the
 // display's resolution or padding changed) gives it the same share, like niri's proportional widths: a half stays a
 // half. Not noted while displays settle: macOS shrinks windows of a removed display to fit while it moves them.
-// ponytail: entries of closed windows stay, like sizedTo's.
+// Entries of closed windows go in pruneClosedWindows (Windows.swift).
 var widthOn: [UInt32: (usable: CGFloat, width: CGFloat)] = [:]
 
 // The windows with their widths for this strip, and the ones that changed.

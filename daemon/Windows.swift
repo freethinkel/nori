@@ -103,7 +103,7 @@ func inStripArea(_ win: Win) -> Bool {
 // Only an app's standard windows go in the strip, as in OmniWM: dialogs, floating panels, and what isn't among the
 // app's windows at all (sheets, browser popups and bubbles, permission prompts) stay where the app puts them.
 // Asked once per window. An app that doesn't answer keeps its windows in, so a hung app doesn't lose its columns.
-// ponytail: the cache keeps one entry per window ever seen; prune by the live list if that ever shows.
+// Entries of closed windows go in pruneClosedWindows.
 private var standardWindows: [UInt32: Bool] = [:]
 
 func isStandard(_ win: Win) -> Bool {
@@ -138,6 +138,20 @@ private func canGrow(_ window: AXUIElement) -> Bool? {
         return button(kAXCloseButtonAttribute) != nil || titled ? true : nil
     }
     return zoom || button(kAXFullScreenButtonAttribute) == true
+}
+
+// What nori keeps per window, for windows that are gone. Window ids aren't reused within a session, so nothing else
+// drops them, and they piled up by the thousand (strips.json had 2062 frames). Every window that exists, minimized and
+// hidden ones too, is in CGWindowList without options.
+func pruneClosedWindows() {
+    let list = CGWindowListCopyWindowInfo([], kCGNullWindowID) as? [[String: Any]] ?? []
+    let open = Set(list.compactMap { $0[kCGWindowNumber as String] as? UInt32 })
+    guard !open.isEmpty else { return }  // a failed listing must not wipe everything
+    func prune<V>(_ state: inout [UInt32: V]) { state = state.filter { open.contains($0.key) } }
+    prune(&lastSeen); prune(&originalFrames); prune(&sizedTo); prune(&widthOn); prune(&pendingWidths)
+    prune(&widthBeforeFull); prune(&standardWindows); prune(&windowTitles); prune(&restoreRanks)
+    prune(&floatingByHand); prune(&dimmed)
+    placed.formIntersection(open)
 }
 
 // Resize goes through Accessibility: SLS in Dock can move a window, but an app only relayouts when it resizes itself.

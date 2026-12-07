@@ -168,4 +168,5 @@ func poll() {
 }
 startEvents()
 Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in poll() }
+Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in pruneClosedWindows() }
 NSApp.run()
