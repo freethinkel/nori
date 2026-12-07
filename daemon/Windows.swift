@@ -37,10 +37,29 @@ func listedTitle(_ listed: Listed) -> String? {
     (listed.info[kCGWindowName as String] as? String).flatMap { $0.isEmpty ? nil : $0 }
 }
 
+@_silgen_name("CGSCopyWindowsWithOptionsAndTags")
+func CGSCopyWindowsWithOptionsAndTags(_ cid: Int32, _ owner: UInt32, _ spaces: CFArray, _ options: UInt32,
+                                      _ setTags: UnsafeMutablePointer<UInt64>, _ clearTags: UnsafeMutablePointer<UInt64>) -> Unmanaged<CFArray>?
+
+// The Spaces of every window, one WindowServer round trip per Space. CGSCopySpacesForWindows took one per window:
+// 15 ms for 125 windows, more while WindowServer animates, on every listing. Options 7 give what its mask 7 gave.
+func windowSpaces() -> [UInt32: [UInt64]] {
+    let displays = CGSCopyManagedDisplaySpaces(cid).takeRetainedValue() as? [[String: Any]] ?? []
+    var result: [UInt32: [UInt64]] = [:]
+    for space in displays.flatMap({ $0["Spaces"] as? [[String: Any]] ?? [] }) {
+        guard let sid = (space["id64"] as? NSNumber)?.uint64Value else { continue }
+        var set: UInt64 = 0, clear: UInt64 = 0
+        let ids = CGSCopyWindowsWithOptionsAndTags(cid, 0, [sid] as CFArray, 7, &set, &clear)?.takeRetainedValue() as? [UInt32] ?? []
+        for id in ids { result[id, default: []].append(sid) }
+    }
+    return result
+}
+
 // Windows from other apps that are on some Space, front to back, normal layer only, with their Spaces.
 // Skips invisible and tiny helper windows, and windows with an ignore rule.
 func listWindows(_ options: CGWindowListOption) -> [Listed] {
     let list = CGWindowListCopyWindowInfo(options.union(.excludeDesktopElements), kCGNullWindowID) as? [[String: Any]] ?? []
+    let spacesOf = windowSpaces()
     let current = rules
     return list.compactMap { info in
         guard info[kCGWindowLayer as String] as? Int == 0,
@@ -51,8 +70,7 @@ func listWindows(_ options: CGWindowListOption) -> [Listed] {
               let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
               let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
               frame.width >= 50, frame.height >= 50,
-              let spaces = CGSCopySpacesForWindows(cid, 7, [id] as CFArray)?.takeRetainedValue() as? [UInt64],
-              !spaces.isEmpty
+              let spaces = spacesOf[id], !spaces.isEmpty
         else { return nil }
         let listed: Listed = ((id, pid, frame), spaces, info)
         return rule(for: listed, in: current)?.ignore == true ? nil : listed
@@ -216,6 +234,17 @@ func axTitle(_ win: Win) -> String? {
     guard let element = axElement(win),
           AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &value) == .success else { return nil }
     return value as? String
+}
+
+// Titles of an app's windows on the current Space, by id.
+func axTitles(_ pid: pid_t) -> [UInt32: String] {
+    var titles: [UInt32: String] = [:]
+    for element in axWindows(pid) ?? [] {
+        var value: CFTypeRef?
+        if let id = axID(element), AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &value) == .success,
+           let title = value as? String { titles[id] = title }
+    }
+    return titles
 }
 
 // The focused window of the frontmost app. A non-activating panel (Raycast, Spotlight) leaves it as it was.

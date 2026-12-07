@@ -413,6 +413,7 @@ func toggleFloating() {
 // Quit: strip windows go back to the frames they had before nori. The payload puts every one back in place (and drops
 // its ease); Accessibility reaches only the current Space, so windows on other Spaces keep the size nori gave them.
 func restoreWindows() {
+    writeStrips()  // a save still waiting (saveStrips), before nori goes
     refreshDisplays()
     let open = Dictionary(listWindows([]).map { ($0.win.id, $0.spaces[0]) }, uniquingKeysWith: { a, _ in a })
     var back: [UInt32: CGRect] = [:]

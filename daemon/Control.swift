@@ -148,11 +148,12 @@ func publish(to new: Int32? = nil) {
     if let new, sendLine(new, line) { subscribers.append(new) }
 }
 
-// Called wherever state may have changed (poll, layout, a Space switch starting); a burst sends one snapshot.
+// Called wherever state may have changed (poll, layout, a Space switch starting); a burst sends one snapshot, a moment
+// later: built right after each action it held up the next key press and the start of the animation.
 func publishSoon() {
     guard !subscribers.isEmpty, !publishQueued else { return }
     publishQueued = true
-    DispatchQueue.main.async {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
         publishQueued = false
         publish()
     }
@@ -362,6 +363,13 @@ func queryWindows(_ opts: [String: String]) -> [[String: Any]] {
     let strips = Dictionary(all.map { ($0.id, strip(of: $0.id, listed)) }, uniquingKeysWith: { a, _ in a })
     let current = rules
     let focused = focusedWindows(listed)[active]
+    var titles: [pid_t: [UInt32: String]] = [:]  // each app's windows asked once, not once per window
+    func appTitles(_ pid: pid_t) -> [UInt32: String] {
+        if let known = titles[pid] { return known }
+        let read = axTitles(pid)
+        titles[pid] = read
+        return read
+    }
     return listed.compactMap { w in
         let id = w.win.id
         let space = w.spaces.contains(active) ? active : w.spaces[0]  // a window on all Spaces lists each of them
@@ -371,7 +379,7 @@ func queryWindows(_ opts: [String: String]) -> [[String: Any]] {
         if let name = opts["--app"], ![appName(w), app?.bundleIdentifier ?? ""].contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { return nil }
         if let wanted = opts["--id"], wanted != String(id) { return nil }
         if opts["--focused"] != nil, id != focused { return nil }
-        let title = (w.info[kCGWindowName as String] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (space == active ? axTitle(w.win) : nil)
+        let title = (w.info[kCGWindowName as String] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (space == active ? appTitles(w.win.pid)[w.win.id] : nil)
         let frame = w.win.frame
         let fields: [String: Any?] = [
             "id": id, "pid": w.win.pid, "app": appName(w), "bundleId": app?.bundleIdentifier, "title": title,
