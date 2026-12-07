@@ -202,9 +202,36 @@ func stripArea() -> CGRect {
                   height: screen.maxY - visible.bottom - padding("padding-bottom", on: shown.name) - top)
 }
 
+// Each strip window's width and the usable width it had it on. A strip of another usable width (another display, the
+// display's resolution or padding changed) gives it the same share, like niri's proportional widths: a half stays a
+// half. Not noted while displays settle: macOS shrinks windows of a removed display to fit while it moves them.
+// ponytail: entries of closed windows stay, like sizedTo's.
+var widthOn: [UInt32: (usable: CGFloat, width: CGFloat)] = [:]
+
+// The windows with their widths for this strip, and the ones that changed.
+func proportionalWidths(_ wins: [Win]) -> (wins: [Win], rescaled: Set<UInt32>) {
+    guard displaysSettling == nil else { return (wins, []) }
+    let usable = usableWidth
+    var rescaled: Set<UInt32> = []
+    let wins = wins.map { (win: Win) -> Win in
+        var win = win
+        if let was = widthOn[win.id], abs(was.usable - usable) >= 1 {
+            win.frame.size.width = rescaledWidth(was.width, from: was.usable, to: usable, gap: gap)
+            pendingWidths[win.id] = win.frame.width
+            widthBeforeFull[win.id] = nil
+            rescaled.insert(win.id)
+        }
+        widthOn[win.id] = (usable, win.frame.width)
+        return win
+    }
+    return (wins, rescaled)
+}
+
 // immediate: "M" moves right away (used while the finger is down). Otherwise "S" sets a target and the payload eases there.
 func layout(immediate: Bool) {
-    let wins = syncColumns().wins
+    let synced = syncColumns().wins
+    let proportional = immediate ? nil : proportionalWidths(synced)  // the finger's moves resize nothing
+    let wins = proportional?.wins ?? synced, rescaled = proportional?.rescaled ?? []
     let screen = display(of: currentSpace).frame
     let area = stripArea()
     let top = area.minY, height = area.height, centerX = area.midX
@@ -225,9 +252,9 @@ func layout(immediate: Bool) {
     saveStrips()
     publishSoon()
     var resized = false
-    for win in wins where needsHeight(win, height) {
+    for win in wins where rescaled.contains(win.id) || needsHeight(win, height) {
         let width = sizedTo[win.id] == nil ? ruleWidth(win) ?? win.frame.width : win.frame.width
-        guard abs(win.frame.height - height) >= 1 || abs(win.frame.width - width) >= 1 else {
+        guard rescaled.contains(win.id) || abs(win.frame.height - height) >= 1 || abs(win.frame.width - width) >= 1 else {
             sizedTo[win.id] = (height, height)
             continue
         }
@@ -237,7 +264,11 @@ func layout(immediate: Bool) {
         axQueue.async {  // off the main thread: a hung app must not stall the strip
             let took = setFrame(win, CGRect(x: x, y: top, width: width, height: height))
             // No answer: the height it had counts as taken, so a hung app isn't asked on every layout.
-            DispatchQueue.main.async { if sizedTo[win.id]?.height == height { sizedTo[win.id]?.took = took?.height ?? win.frame.height } }
+            DispatchQueue.main.async {
+                if sizedTo[win.id]?.height == height { sizedTo[win.id]?.took = took?.height ?? win.frame.height }
+                // An app that clamps the width (min/max size) keeps what it took, or the strip would wait for the asked one.
+                if let took, pendingWidths[win.id] == width { pendingWidths[win.id] = took.width }
+            }
         }
         resized = true
     }

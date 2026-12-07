@@ -352,3 +352,12 @@ assert(chords("option+o mouse5")!.map(\.key) == [31, mouseKeyBase + 5])
 assert(chords("none")!.isEmpty && chords("option+o mouse99") == nil)
 
 print("several bindings: ok")
+
+// A column keeps its share of the usable width on a display of another width, gaps counted in like the presets, so
+// 1/2 + 1/2 still fill it; never wider than the new room, nor under 100 pt.
+assert(rescaledWidth(1665, from: 3340, to: 1492, gap: 10) == 741)
+assert(rescaledWidth(3340, from: 3340, to: 1492, gap: 10) == 1492)
+assert(rescaledWidth(120, from: 3340, to: 1000, gap: 10) == 100)
+assert(rescaledWidth(741, from: 1492, to: 3340, gap: 10) == 1665)
+
+print("rescaled widths: ok")

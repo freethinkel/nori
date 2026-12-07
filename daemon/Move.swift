@@ -40,9 +40,9 @@ func moveFocused(toDesktop number: Int) {
 }
 
 // niri's focus-monitor-left and move-window-to-monitor-left, and the other ways: focus goes to the display on that side
-// of the focused one, or the focused window goes there and focus follows it. It keeps its width unless that display is
-// too narrow, and joins the strip right of the focused column, on the Space that display shows. A fullscreen Space
-// takes no window: then it goes to that display's first Desktop, and focus stays.
+// of the focused one, or the focused window goes there and focus follows it. It keeps its share of the usable width
+// (proportionalWidths, Strip.swift), and joins the strip right of the focused column, on the Space that display shows.
+// A fullscreen Space takes no window: then it goes to that display's first Desktop, and focus stays.
 func neighbourDisplay(_ way: String) -> Display? {
     let here = focusedDisplay()
     guard let i = displays.firstIndex(where: { $0.id == here.id }),

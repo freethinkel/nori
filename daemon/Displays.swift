@@ -42,6 +42,12 @@ func keptOn(_ display: CGRect, width: CGFloat) -> ClosedRange<CGFloat> {
     (display.minX - width / 2).rounded(.up) + 1...(display.maxX - width / 2).rounded(.down) - 1
 }
 
+// A column's width on a strip `to` points wide, for one that was `width` on a strip `from` wide: the same share, gaps
+// counted in like the width presets, no wider than the strip and at least 100 pt (resizeFocused's floor).
+func rescaledWidth(_ width: CGFloat, from: CGFloat, to: CGFloat, gap: CGFloat) -> CGFloat {
+    min(max(((width + gap) * (to + gap) / (from + gap) - gap).rounded(), 100), to)
+}
+
 // A frame moved as little as it takes to have its center on `display`.
 func keptFrame(_ frame: CGRect, on display: CGRect) -> CGRect {
     let across = keptOn(display, width: frame.width)

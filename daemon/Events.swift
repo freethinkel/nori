@@ -79,6 +79,7 @@ var displaysSettling: DispatchWorkItem?
 func displaysChanged() {
     displaysSettling?.cancel()
     let work = DispatchWorkItem {
+        displaysSettling = nil  // strips take new widths from here (proportionalWidths)
         layoutAll()
         tellPayload()
         refreshDisplays()
