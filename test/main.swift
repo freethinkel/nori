@@ -361,3 +361,8 @@ assert(rescaledWidth(120, from: 3340, to: 1000, gap: 10) == 100)
 assert(rescaledWidth(741, from: 1492, to: 3340, gap: 10) == 1665)
 
 print("rescaled widths: ok")
+
+// A height ask counts as answered when the window took it, or after the retries: no answer and a clamp may be passing.
+assert(heightSettled(asked: 900, took: 900.4, tries: 0))
+assert(!heightSettled(asked: 900, took: nil, tries: 0) && !heightSettled(asked: 900, took: 700, tries: heightRetries - 1))
+assert(heightSettled(asked: 900, took: nil, tries: heightRetries) && heightSettled(asked: 900, took: 700, tries: heightRetries))

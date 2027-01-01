@@ -19,7 +19,7 @@ var windowTitles: [UInt32: String] = [:]            // as of the window's last f
 
 // Off the main thread, as a hung app must not stall the strip.
 func readTitle(_ win: Win) {
-    axQueue.async {
+    axQueue(win.pid).async {
         guard let title = axTitle(win) else { return }
         DispatchQueue.main.async { windowTitles[win.id] = title }
     }

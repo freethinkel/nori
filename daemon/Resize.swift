@@ -24,19 +24,29 @@ func withPendingWidths(_ wins: [Win]) -> [Win] {
 // The window's own frame. CGWindowList's has the stretch in it.
 @_silgen_name("CGSGetWindowBounds") func CGSGetWindowBounds(_ cid: Int32, _ wid: UInt32, _ frame: UnsafeMutablePointer<CGRect>) -> Int32
 
-let axQueue = DispatchQueue(label: "nori.ax", qos: .userInteractive)
+// A queue per app, so a slow one keeps only its own windows waiting: a display change resizes every window at once.
+// Main thread only. Dropped when the app quits (Events.swift).
+var axQueues: [pid_t: DispatchQueue] = [:]
+
+func axQueue(_ pid: pid_t) -> DispatchQueue {
+    if let queue = axQueues[pid] { return queue }
+    let queue = DispatchQueue(label: "nori.ax.\(pid)", qos: .userInteractive)
+    axQueues[pid] = queue
+    return queue
+}
+
 // The payload says when the stretch has settled ("resize-settled", Control.swift), and the app is resized then.
 // The delay is a fallback for a payload that doesn't; a 300 pt stretch takes about 0.37 s at 60 Hz.
 let resizeSettle = 0.8
 var resizeWork: DispatchWorkItem?
-var resizeWorkFor: (window: UInt32, width: CGFloat)?
+var resizeWorkFor: (window: UInt32, pid: pid_t, width: CGFloat)?
 
 // Main thread. Runs the pending AX resize once, whichever comes first: the payload's word or the fallback.
 func runResize(_ work: DispatchWorkItem) {
-    guard resizeWork === work else { return }
+    guard resizeWork === work, let pid = resizeWorkFor?.pid else { return }
     resizeWork = nil
     resizeWorkFor = nil
-    axQueue.async(execute: work)
+    axQueue(pid).async(execute: work)
 }
 
 func resizeSettled(_ window: UInt32, _ width: CGFloat) {
@@ -124,6 +134,6 @@ func resizeFocused(_ win: Win, at index: Int, to width: CGFloat) {
         }
     }
     resizeWork = work
-    resizeWorkFor = (win.id, width)
+    resizeWorkFor = (win.id, win.pid, width)
     DispatchQueue.main.asyncAfter(deadline: .now() + resizeSettle) { runResize(work) }
 }

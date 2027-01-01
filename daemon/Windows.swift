@@ -180,6 +180,7 @@ func axElement(_ win: Win) -> AXUIElement? { axWindows(win.pid)?.first { axID($0
 @discardableResult
 func setFrame(_ win: Win, _ frame: CGRect) -> CGSize? {
     guard let element = axElement(win) else { return nil }
+    AXUIElementSetMessagingTimeout(element, 1)  // an app may take longer to lay out than to answer; only its own queue waits
     var size = frame.size, origin = frame.origin
     guard let position = AXValueCreate(.cgPoint, &origin), let axSize = AXValueCreate(.cgSize, &size) else { return nil }
     AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)
@@ -260,13 +261,6 @@ func showFloating() {
     let space = CGSGetActiveSpace(cid)
     let floating = listWindows(.optionOnScreenOnly).filter { $0.spaces.contains(space) && !columns.contains($0.win.id) }
     send(floating.reversed().map { "O \($0.win.id) 1 0" })  // back to front, each above all: the frontmost ends on top
-}
-
-func axSize(_ win: Win) -> CGSize? {
-    var value: CFTypeRef?, size = CGSize.zero
-    guard let element = axElement(win), AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &value) == .success,
-          let value, AXValueGetValue(value as! AXValue, .cgSize, &size) else { return nil }
-    return size
 }
 
 // Title without Screen Recording permission, which CGWindowList needs for kCGWindowName. Current Space only.

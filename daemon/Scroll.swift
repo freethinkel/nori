@@ -63,3 +63,11 @@ struct Scroll {
         return best
     }
 }
+
+// A strip window asked for the strip's height (sizedTo in Strip.swift).
+let heightRetries = 3
+
+// Whether an answer is the window's last word on a height: it took it, or it has been asked often enough.
+func heightSettled(asked: CGFloat, took: CGFloat?, tries: Int) -> Bool {
+    tries >= heightRetries || took.map { abs($0 - asked) < 1 } ?? false
+}

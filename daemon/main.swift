@@ -8,6 +8,8 @@ import Cocoa
 
 if let args = clientArgs(CommandLine.arguments) { runClient(args) }  // nori query …, see Control.swift
 atexit(restoreSystemGesturesOnExit)
+// A hung app must not stall the daemon. For the whole process: set on an app's element, the timeout isn't its windows'.
+AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
 startApp()  // menu bar item, SIP check, Accessibility, payload: see App.swift
 
 var swallowMouseUp = false  // a press that began in the overview: its drag and release are the overview's too
@@ -148,8 +150,10 @@ func poll() {
     defer { publishSoon() }  // subscribers, Control.swift: a Space switch or a window on another Space counts too
     dropClosedBorders()
     guard !gestureActive, !spaceLayoutBusy else { return }
+    // Before pollDisplays: with several displays it leaves the active Space's strip in use, and a Space just switched
+    // to passed for one that hadn't changed, so its windows kept the height of the display they came from.
+    let before = columns, spaceBefore = currentSpace
     pollDisplays()
-    let before = columns
     let sync = syncColumns()
     // CGWindowList puts the app nori just activated in front 30-80 ms later: until then the window in front is the one
     // focus came from, and focusing it back went back and forth. A click meanwhile is seen by the first poll after.
@@ -162,7 +166,7 @@ func poll() {
     } else if sync.front != lastFront, let front = sync.front,
               let index = columns.firstIndex(of: front), index != focusedIndex(), !settling {
         focusColumn(at: index)
-    } else if columns != before {
+    } else if columns != before || currentSpace != spaceBefore {
         layout(immediate: false)
     }
 }

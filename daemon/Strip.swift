@@ -151,13 +151,15 @@ func syncColumns() -> (wins: [Win], inserted: Int?, front: UInt32?) {
 
 // Mission Control open: CGWindowList gives its scaled-down frames, and the layout resized windows to them. Neither its
 // opening nor closing is told (Dock's AXExpose notifications never came), so: when several strip windows change size
-// in one look, Accessibility is asked for one of them. Still the size the strip saw last, the frames are scaled, and the
-// strip keeps what it saw last. ponytail: a nori started with Mission Control open has nothing to compare with yet.
+// in one look, WindowServer is asked for the own size of one of them, without transforms (docs/WINDOWSERVER.md). Still the
+// size the strip saw last, the frames are scaled, and the strip keeps what it saw last. Not Accessibility: this is the
+// main thread, and a display change resizes every window while the apps are at their busiest. ponytail: a nori started with Mission Control open has nothing to compare with yet.
 func framesScaled(_ live: [Win]) -> Bool {
     let changed = live.filter { win in
         lastSeen[win.id].map { abs($0.frame.width - win.frame.width) >= 1 || abs($0.frame.height - win.frame.height) >= 1 } ?? false
     }
-    guard changed.count >= 2, let win = changed.first, let last = lastSeen[win.id], let real = axSize(win) else { return false }
+    var real = CGRect.zero
+    guard changed.count >= 2, let win = changed.first, let last = lastSeen[win.id], CGSGetWindowBounds(cid, win.id, &real) == 0 else { return false }
     return abs(real.width - last.frame.width) < 1 && abs(real.height - last.frame.height) < 1
 }
 
@@ -166,8 +168,10 @@ func framesScaled(_ live: [Win]) -> Bool {
 // back; one that refuses or clamps (fixed size, min/max limits, a terminal's cell steps) stays at what it took and
 // isn't asked over and over. The first ask also sets the width a `width` rule asks for, counted like the presets
 // so 50 + 50 fill the usable width exactly.
+// An ask that got no answer or another height is tried again a few times first (heightSettled): while displays change
+// or a Space slides in, an app may not answer in time, or may still fit the window to the screen it was on.
 // Entries of closed windows go in pruneClosedWindows (Windows.swift).
-var sizedTo: [UInt32: (height: CGFloat, took: CGFloat?)] = [:]
+var sizedTo: [UInt32: (height: CGFloat, took: CGFloat?, tries: Int)] = [:]
 
 func needsHeight(_ win: Win, _ height: CGFloat) -> Bool {
     guard let asked = sizedTo[win.id], asked.height == height else { return true }
@@ -268,17 +272,29 @@ func layout(immediate: Bool) {
     for win in wins where rescaled.contains(win.id) || needsHeight(win, height) {
         let width = sizedTo[win.id] == nil ? ruleWidth(win) ?? win.frame.width : win.frame.width
         guard rescaled.contains(win.id) || abs(win.frame.height - height) >= 1 || abs(win.frame.width - width) >= 1 else {
-            sizedTo[win.id] = (height, height)
+            sizedTo[win.id] = (height, height, 0)
             continue
         }
-        sizedTo[win.id] = (height, nil)
+        let tries = sizedTo[win.id].flatMap { $0.height == height ? $0.tries : nil } ?? 0
+        sizedTo[win.id] = (height, nil, tries)
         pendingWidths[win.id] = width
         let x = realX(win.frame.minX, width: width)
-        axQueue.async {  // off the main thread: a hung app must not stall the strip
+        axQueue(win.pid).async {  // off the main thread: a hung app must not stall the strip
             let took = setFrame(win, CGRect(x: x, y: top, width: width, height: height))
-            // No answer: the height it had counts as taken, so a hung app isn't asked on every layout.
             DispatchQueue.main.async {
-                if sizedTo[win.id]?.height == height { sizedTo[win.id]?.took = took?.height ?? win.frame.height }
+                if sizedTo[win.id]?.height == height {
+                    if heightSettled(asked: height, took: took?.height, tries: tries) {
+                        // No answer: the height it had counts as taken, so a hung app isn't asked on every layout.
+                        sizedTo[win.id]?.took = took?.height ?? win.frame.height
+                    } else {
+                        // Asked again a little later each time, if it is still at another height by then.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + Double(tries + 1)) {
+                            guard let asked = sizedTo[win.id], asked.height == height, asked.took == nil else { return }
+                            sizedTo[win.id] = (height, height, tries + 1)
+                            layoutAll()
+                        }
+                    }
+                }
                 // An app that clamps the width (min/max size) keeps what it took, or the strip would wait for the asked one.
                 if let took, pendingWidths[win.id] == width { pendingWidths[win.id] = took.width }
             }
@@ -420,7 +436,7 @@ func toggleFloating() {
     let area = stripArea()
     let frame = CGRect(x: area.midX - area.width / 3, y: area.midY - area.height / 3, width: area.width * 2 / 3, height: area.height * 2 / 3)
     send(["M \(id) \(frame.minX) \(frame.minY)"])  // drops the payload's ease toward its old column
-    axQueue.async { setFrame(win, frame) }
+    axQueue(win.pid).async { setFrame(win, frame) }
 }
 
 // Quit: strip windows go back to the frames they had before nori. The payload puts every one back in place (and drops

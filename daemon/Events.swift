@@ -77,6 +77,8 @@ let windowServerEvent: SkyLight.NotifyProc = { type, data, length, _ in
 var displaysSettling: DispatchWorkItem?
 
 func displaysChanged() {
+    timeAnimations(to: focusedDisplay().id)  // not after the settling: the old one's vsync may be gone
+    tellPayload()
     displaysSettling?.cancel()
     let work = DispatchWorkItem {
         displaysSettling = nil  // strips take new widths from here (proportionalWidths)
@@ -105,6 +107,7 @@ func startEvents() {
     center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
         if let pid = app(note)?.processIdentifier {
             appNamesCache[pid] = nil
+            axQueues[pid] = nil
             if let observer = axObservers.removeValue(forKey: pid) {
                 CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
             }
