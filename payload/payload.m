@@ -112,6 +112,11 @@ typedef struct {
 
 static dispatch_queue_t queue;
 static CVDisplayLinkRef display_link;
+// Everything that changes the link runs here, never on `queue`: CoreVideo holds the link's lock during on_frame, which
+// waits for `queue`, so a change made there deadlocked and every window stood still until Dock restarted
+// (docs/WINDOWSERVER.md).
+static dispatch_queue_t link_queue;
+static _Atomic uint64_t last_frame;  // ns, when on_frame last ran
 static anim_t anims[MAX_ANIMS];
 static pid_t daemon_pid;
 
@@ -148,7 +153,7 @@ static struct { CGRect frame; CFStringRef uuid; uint64_t spaces[MAX_SPACES]; int
 static int display_count;
 static CGRect layout_screen;     // the display the running layout is on
 static CFStringRef layout_uuid;  // and its id, NULL with one display
-static CGDirectDisplayID link_display;  // what "L" last set
+static CGDirectDisplayID link_display;  // what "L" last set; link_queue only
 
 static int display_index(uint64_t sid)
 {
@@ -906,8 +911,33 @@ static void tick(double frame)
 static CVReturn on_frame(CVDisplayLinkRef link, const CVTimeStamp *now, const CVTimeStamp *out, CVOptionFlags in, CVOptionFlags *flags, void *ctx)
 {
     double frame = out->videoRefreshPeriod && out->videoTimeScale ? (double) out->videoRefreshPeriod / out->videoTimeScale : 1.0 / 60;
+    last_frame = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     dispatch_sync(queue, ^{ @autoreleasepool { tick(frame); } });
     return kCVReturnSuccess;
+}
+
+// Animations go by this display's vsync. The link ticks all the time, so one that has been silent for half a second is
+// dead (its display went away, and may be back under the same id) and a new one takes its place. The daemon repeats "L",
+// so that is noticed within two seconds. With the displays asleep nothing ticks, and a new link every two seconds is cheap.
+static void time_to(CGDirectDisplayID display)
+{
+    dispatch_async(link_queue, ^{
+        uint64_t last = last_frame;  // before the clock: a frame in between would make the difference negative
+        if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - last < 500000000) {
+            if (display != link_display && CVDisplayLinkSetCurrentCGDisplay(display_link, display) == kCVReturnSuccess) link_display = display;
+            return;
+        }
+        CVDisplayLinkRef fresh = NULL;
+        if (CVDisplayLinkCreateWithCGDisplay(display, &fresh) != kCVReturnSuccess || !fresh) return;
+        CVDisplayLinkSetOutputCallback(fresh, on_frame, NULL);
+        if (display_link) {
+            CVDisplayLinkStop(display_link);
+            CVDisplayLinkRelease(display_link);
+        }
+        display_link = fresh;
+        link_display = display;
+        CVDisplayLinkStart(display_link);
+    });
 }
 
 static int sticky_index(uint32_t wid)
@@ -1213,7 +1243,7 @@ static void handle_line(char *line)
     case 'L': {
         // Vsync of the display that is moving, not of the first one the link found.
         CGDirectDisplayID display = (CGDirectDisplayID) strtoul(line + 1, NULL, 10);
-        if (display && display != link_display && CVDisplayLinkSetCurrentCGDisplay(display_link, display) == kCVReturnSuccess) link_display = display;
+        if (display) time_to(display);
         break;
     }
     case 'P': {
@@ -1660,6 +1690,7 @@ static void nori_payload_init(void)
     snprintf(path, sizeof(path), "/tmp/nori_%s.socket", getenv("USER") ?: "user");
     snprintf(control_path, sizeof(control_path), "/tmp/nori-ctl_%s.socket", getenv("USER") ?: "user");
     notify_queue = dispatch_queue_create("nori.notify", DISPATCH_QUEUE_SERIAL);
+    link_queue = dispatch_queue_create("nori.link", DISPATCH_QUEUE_SERIAL);
     queue = dispatch_queue_create("nori.anim", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     hook("SLSTransactionSetSpaceTransform", nori_transform_prologue, nori_transform_stub, &nori_transform_resume);
     hook("SLSTransactionSetSpaceShape", nori_shape_prologue, nori_shape_stub, &nori_shape_resume);
