@@ -303,6 +303,7 @@ func loadPayload() {
     if !waitForPayload() {
         return loadFailed("The loader finished, but Dock does not answer. Its log:\n/usr/bin/log show --last 5m --predicate 'process == \"Dock\" AND eventMessage CONTAINS \"nori\"'")
     }
+    payloadWatch = PayloadWatch()  // before the layout, which would not reach one counted as hung
     layout(immediate: false)
 }
 

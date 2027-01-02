@@ -18,6 +18,20 @@ func clientArgs(_ argv: [String]) -> [String]? {
     return args.isEmpty || args == [updatedFlag] ? nil : args
 }
 
+// What watchPayload makes of its look at the payload every 2 s. Gone: two refused connects in a row, as one can be a full
+// backlog. Hung: it takes connections, but its animation queue, which answers every "P", said nothing for five looks.
+// Looks and not seconds: a main thread that was busy, or a Mac that slept, missed the answers itself.
+struct PayloadWatch {
+    var misses = 0, silence = 0
+    var hung: Bool { silence > 5 }
+    var lost: Bool { misses >= 2 || hung }
+
+    mutating func look(connects: Bool, answers: Bool) {  // answers: whether it is asked at all
+        misses = connects ? 0 : misses + 1
+        silence = connects && answers ? silence + 1 : 0
+    }
+}
+
 func sudoersRule(uid: uid_t) -> String { "#\(uid) ALL=(root) NOPASSWD: \(installedLoader) \(installedPayload)" }
 
 // Root's part of `nori uninstall`. The folder stays while another account's rule uses it. Accessibility's row can only go

@@ -15,13 +15,15 @@ func withAddress<T>(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t)
     }
 }
 
-// One connection per call: pass all lines of a layout at once. False if no payload is listening.
+// One connection per call: pass all lines of a layout at once. False if no payload is listening, or if it is hung:
+// its queue would keep the lines for good, and a Space switch sent there wouldn't fall back to the shortcut.
+// evenHung: for tellPayload, whose answer is how a payload that was only slow comes back.
 @discardableResult
-func send(_ lines: [String]) -> Bool {
+func send(_ lines: [String], evenHung: Bool = false) -> Bool {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return false }
     defer { close(fd) }
-    guard withAddress(socketPath, { connect(fd, $0, $1) }) == 0 else {
+    guard evenHung || !payloadWatch.hung, withAddress(socketPath, { connect(fd, $0, $1) }) == 0 else {
         withoutPayload(lines)
         return false
     }
@@ -30,26 +32,24 @@ func send(_ lines: [String]) -> Bool {
 }
 
 // Dock restarting (a crash, `killall Dock`) takes the payload with it, and from then on `send` drops every command.
-// Checked every 2 s, and two misses in a row count: one refused connect can be a full backlog. nori's own Dock restarts
-// don't get here: loadPayload blocks the main thread through its restart, and restartDockSoon runs on the way out.
+// A payload whose animation queue hangs is as good as gone, though it still takes connections. Checked every 2 s, see
+// PayloadWatch (Loader.swift). nori's own Dock restarts don't get here: loadPayload blocks the main thread through its
+// restart, and restartDockSoon runs on the way out.
 var payloadLost = false
-var payloadMisses = 0
+var payloadWatch = PayloadWatch()
 
 func watchPayload() {
-    guard !payloadAlive() else {
-        payloadMisses = 0
-        if payloadLost { payloadBack() }
-        return
-    }
-    payloadMisses += 1
-    guard payloadMisses == 2, !payloadLost else { return }  // lost already: running without it, see runWithoutPayload
+    payloadWatch.look(connects: payloadAlive(), answers: separateSpaces)  // "P" goes out only then
+    if payloadLost, payloadWatch.misses == 0, !payloadWatch.hung { return payloadBack() }
+    guard payloadWatch.lost, !payloadLost else { return }  // lost already: running without it, see runWithoutPayload
     payloadLost = true
+    let why = payloadWatch.hung ? "nori's helper in Dock stopped answering." : "Dock restarted, and nori's helper went with it."
     resetOverview()             // nothing would close it, and an open overview keeps every click
     spaceLayoutDone(layoutSeq)  // nothing would report the end of a running layout
-    report(Problem(key: "payload", title: "nori is not running in Dock", help: "Dock restarted. Windows and Spaces stay put until you choose this to reload nori.",
+    report(Problem(key: "payload", title: "nori is not running in Dock", help: "\(why) Windows and Spaces stay put until you choose this to reload nori.",
                    fix: #selector(MenuActions.reloadPayload)))
     if alert("nori stopped working",
-             "Dock restarted, and nori's helper went with it. Windows and Spaces stay put until it is back. Reloading restarts Dock once more and may ask for your password. You can also do it later from nori's menu.",
+             "\(why) Windows and Spaces stay put until it is back. Reloading restarts Dock and may ask for your password. You can also do it later from nori's menu.",
              ["Reload", "Later"]) == .alertFirstButtonReturn {
         reloadDockPayload()
     }
@@ -63,7 +63,7 @@ func reloadDockPayload() {
 
 func payloadBack() {
     payloadLost = false
-    payloadMisses = 0
+    payloadWatch = PayloadWatch()
     clearProblem("payload")
     bordersSent = [:]  // they went with the old payload
     dropBasicBorders()
@@ -82,6 +82,7 @@ let hookLosses = [
 
 // The payload's word after each "P": the hooks that didn't go in, comma-separated.
 func hooksReported(_ failed: String) {
+    payloadWatch.silence = 0
     let names = failed.split(separator: ",").map(String.init)
     for (name, loss) in hookLosses {
         if names.contains(name) {

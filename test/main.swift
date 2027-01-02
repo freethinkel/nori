@@ -362,6 +362,23 @@ assert(rescaledWidth(741, from: 1492, to: 3340, gap: 10) == 1665)
 
 print("rescaled widths: ok")
 
+// The payload: one refused connect is nothing, two are a Dock without it; silence counts only where it is asked.
+var watch = PayloadWatch()
+watch.look(connects: false, answers: true)
+assert(!watch.lost)
+watch.look(connects: false, answers: true)
+assert(watch.lost && !watch.hung)
+watch.look(connects: true, answers: true)
+assert(!watch.lost)
+for _ in 0..<20 { watch.silence = 0; watch.look(connects: true, answers: true) }  // an answer between looks
+assert(!watch.lost)
+for _ in 0..<5 { watch.look(connects: true, answers: true) }
+assert(watch.hung && watch.lost)
+for _ in 0..<20 { watch.look(connects: true, answers: false) }
+assert(!watch.lost)
+
+print("payload watch: ok")
+
 // A height ask counts as answered when the window took it, or after the retries: no answer and a clamp may be passing.
 assert(heightSettled(asked: 900, took: 900.4, tries: 0))
 assert(!heightSettled(asked: 900, took: nil, tries: 0) && !heightSettled(asked: 900, took: 700, tries: heightRetries - 1))
